@@ -82,15 +82,6 @@ jobs:
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp "$BIN" android/app/src/main/jniLibs/arm64-v8a/libtomato_novel_downloader.so
 
-      - name: Cross-compile x86_64
-        run: |
-          cargo ndk -t x86_64 build --release --target x86_64-linux-android \
-            --no-default-features --features no-official-api,tts-native
-          BIN=target/x86_64-linux-android/release/tomato-novel-downloader
-          ls -la "$BIN"
-          mkdir -p android/app/src/main/jniLibs/x86_64
-          cp "$BIN" android/app/src/main/jniLibs/x86_64/libtomato_novel_downloader.so
-
       - name: Verify binaries
         run: |
           set -e

@@ -1,10 +1,17 @@
 package com.gitfox.tomanova
 
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 import java.io.FileOutputStream
@@ -45,6 +52,14 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = false
         }
+        // Web UI 的提示/确认走 alert/confirm，缺少 WebChromeClient 时点了也像"没反应"
+        webView.webChromeClient = WebChromeClient()
+
+        // 关键修复：WebView 自身不处理附件下载，库页的 <a href="/download/..."> 会静默丢弃。
+        // 这里交给系统 DownloadManager，文件落到 内部存储/Download/Tomanova/。
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimetype)
+        }
 
         Thread { launchServer() }.start()
     }
@@ -84,6 +99,44 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (e: Exception) {
             runOnUiThread { showError("启动失败：" + e.message + "\n\n" + e.stackTraceToString()) }
+        }
+    }
+
+    /**
+     * 把 Web UI 的下载链接交给系统 DownloadManager。
+     *
+     * DownloadManager 的实际写盘由 system_server 完成，因此即便 targetSdk 34、没有
+     * MANAGE_EXTERNAL_STORAGE，也能直接落到公共 Download 目录；同时自带进度通知，
+     * 用户点一下就有明确反馈，不再"没反应"。
+     */
+    private fun handleDownload(url: String, userAgent: String?, contentDisposition: String?, mimetype: String?) {
+        val fallbackName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+        try {
+            val uri = Uri.parse(url)
+            var name = uri.lastPathSegment?.let { Uri.decode(it) } ?: ""
+            if (name.isBlank() || !name.contains('.')) name = fallbackName
+            name = name.replace('/', '_').replace('\\', '_').trim()
+            if (name.isBlank()) name = "tomanova_download"
+
+            val request = DownloadManager.Request(uri)
+                .setTitle(name)
+                .setDescription("Tomanova")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Tomanova/" + name)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+            if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+            if (!mimetype.isNullOrBlank()) request.setMimeType(mimetype)
+
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            runOnUiThread {
+                Toast.makeText(this, "开始下载：" + name + "\n保存到 下载/Tomanova", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "下载失败：" + e.message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
