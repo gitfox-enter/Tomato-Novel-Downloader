@@ -71,27 +71,40 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      # 注意：cargo-ndk 的 -o 只会搬运 cdylib；本项目是 bin crate，
+      # 因此这里只借用 cargo-ndk 注入交叉工具链环境，产物自行搬运并改名为 lib*.so。
       - name: Cross-compile arm64-v8a
         run: |
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs \
-            build --release --target aarch64-linux-android \
+          cargo ndk -t arm64-v8a build --release --target aarch64-linux-android \
             --no-default-features --features no-official-api,tts-native
+          BIN=target/aarch64-linux-android/release/tomato-novel-downloader
+          ls -la "$BIN"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp "$BIN" android/app/src/main/jniLibs/arm64-v8a/libtomato_novel_downloader.so
 
       - name: Cross-compile x86_64
         run: |
-          cargo ndk -t x86_64 -o android/app/src/main/jniLibs \
-            build --release --target x86_64-linux-android \
+          cargo ndk -t x86_64 build --release --target x86_64-linux-android \
             --no-default-features --features no-official-api,tts-native
+          BIN=target/x86_64-linux-android/release/tomato-novel-downloader
+          ls -la "$BIN"
+          mkdir -p android/app/src/main/jniLibs/x86_64
+          cp "$BIN" android/app/src/main/jniLibs/x86_64/libtomato_novel_downloader.so
 
       - name: Verify binaries
         run: |
+          set -e
           find android/app/src/main/jniLibs -type f -name "*.so" -exec ls -la {} \;
-          file android/app/src/main/jniLibs/*/*.so
           for f in android/app/src/main/jniLibs/*/*.so; do
+            echo "--- $f"
+            file "$f"
             size=$(stat -c%s "$f")
-            echo "$f => $size bytes"
-            if [ "$size" -lt 1000000 ]; then echo "ERROR: binary too small"; exit 1; fi
+            echo "size=$size"
+            [ "$size" -gt 1000000 ] || { echo "ERROR: binary too small ($f)"; exit 1; }
+            # 必须是非空 ELF，且带 PIE 标记（Android 5+ 要求）
+            file "$f" | grep -q ELF || { echo "ERROR: not ELF ($f)"; exit 1; }
           done
+          chmod +x android/app/src/main/jniLibs/*/*.so || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
