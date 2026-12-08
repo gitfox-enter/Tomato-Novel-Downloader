@@ -3,9 +3,14 @@
 let loginPromise = null;
 let isDockerBuild = false;
 let lastIidWarningMessage = null;
+const WEB_BASE_PATH = document.documentElement.dataset.basePath || '';
+
+function webUrl(path) {
+  return `${WEB_BASE_PATH}${path}`;
+}
 
 function fetchWithCreds(url, opts) {
-  return fetch(url, { credentials: 'same-origin', ...(opts || {}) });
+  return fetch(webUrl(url), { credentials: 'same-origin', ...(opts || {}) });
 }
 
 // ── Theme ──────────────────────────────────────────────────────────
@@ -404,7 +409,7 @@ async function refreshAppUpdate(manual) {
 
   if (shouldShow) {
     showAppUpdateBanner(true);
-    if (hint) hint.textContent = '发现新版本';
+    if (hint) hint.textContent = data.has_hotfix ? '当前版本有可应用的更新' : '发现新版本';
   } else {
     showAppUpdateBanner(false);
     if (manual) {
@@ -543,6 +548,8 @@ const FULL_CONFIG_SCHEMA = [
     title: '段评',
     fields: [
       { key: 'enable_segment_comments', label: '启用段评', type: 'bool' },
+      { key: 'segment_comments_popup', label: '段评弹窗', type: 'bool' },
+      { key: 'segment_comments_sort_by_likes', label: '高赞评论优先', type: 'bool' },
       { key: 'segment_comments_top_n', label: '每段评论数上限', type: 'number', parse: 'int', min: '1' },
       { key: 'segment_comments_workers', label: '段评并发线程数', type: 'number', parse: 'int', min: '1' },
     ]
@@ -809,8 +816,8 @@ async function refreshLibrary(start = true) {
     const rel = it.rel_path || '';
     const name = it.name || rel;
     const encodedRel = encodePathSegments(rel);
-    const hrefFile = `/download/${encodedRel}`;
-    const hrefZip = `/download-zip/${encodedRel}`;
+    const hrefFile = webUrl(`/download/${encodedRel}`);
+    const hrefZip = webUrl(`/download-zip/${encodedRel}`);
     const sizeText = kind === 'dir'
       ? (it.file_count == null ? '文件夹' : `${fmtBytes(it.size)} (${Number(it.file_count || 0)} 文件)`)
       : fmtBytes(it.size);
@@ -1572,7 +1579,7 @@ function wire() {
     const hint = document.getElementById('appUpdateHint');
     if (hint) hint.textContent = '自更新启动中…';
     try {
-      await j('/api/self_update', { method: 'POST' });
+      await j('/api/self_update', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
       if (hint) hint.textContent = '自更新任务已启动';
       await pollSelfUpdateStatus();
     } catch (err) {
