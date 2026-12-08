@@ -55,9 +55,12 @@ class MainActivity : AppCompatActivity() {
             val dataDir = File(filesDir, "data")
             dataDir.mkdirs()
 
+            // 输出必须重定向到文件：若挂在 PIPE 上而不读取，缓冲区写满会阻塞服务进程
+            val logFile = File(dataDir, "server.log")
             val pb = ProcessBuilder(bin.absolutePath, "--server", "--data-dir", dataDir.absolutePath)
             pb.directory(dataDir)
             pb.redirectErrorStream(true)
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
             pb.environment().apply {
                 put("TOMATO_WEB_ADDR", "127.0.0.1:" + port)
                 put("HOME", filesDir.absolutePath)
@@ -66,11 +69,19 @@ class MainActivity : AppCompatActivity() {
             val proc = pb.start()
             serverProcess = proc
 
-            if (!waitForHttp(port, 60)) {
-                runOnUiThread { showError(buildInfo("服务启动超时（端口无响应）", bin)) }
+            val ready = waitForHttp(port, 150) { !proc.isAlive }
+            if (!ready) {
+                val why = if (proc.isAlive) "服务启动超时（端口无响应）" else "服务进程已退出"
+                runOnUiThread { showError(buildInfo(why, bin) + "\n\n--- server.log ---\n" + tail(logFile, 3000)) }
                 return
             }
-            runOnUiThread { webView.loadUrl("http://127.0.0.1:" + port + "/") }
+            runOnUiThread {
+                webView.loadUrl("http://127.0.0.1:" + port + "/")
+                // 服务已就绪后做一次兜底重载，避免首次请求落在静态资源未就绪的瞬间
+                webView.postDelayed({
+                    if (this::webView.isInitialized) webView.reload()
+                }, 1500)
+            }
         } catch (e: Exception) {
             runOnUiThread { showError("启动失败：" + e.message + "\n\n" + e.stackTraceToString()) }
         }
@@ -136,23 +147,37 @@ class MainActivity : AppCompatActivity() {
             "可执行: " + bin.canExecute()
     }
 
-    private fun waitForHttp(port: Int, maxSec: Int): Boolean {
+    private fun waitForHttp(port: Int, maxSec: Int, aborted: () -> Boolean): Boolean {
         val deadline = System.currentTimeMillis() + maxSec * 1000L
+        Thread.sleep(600)
         while (System.currentTimeMillis() < deadline) {
+            if (aborted()) return false
             try {
                 val conn = URL("http://127.0.0.1:" + port + "/").openConnection() as HttpURLConnection
-                conn.connectTimeout = 1000
-                conn.readTimeout = 1000
+                conn.connectTimeout = 1500
+                conn.readTimeout = 1500
                 conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = false
                 val code = conn.responseCode
                 conn.disconnect()
-                if (code in 200..499) return true
+                if (code > 0) return true
             } catch (_: Exception) {
-                // 服务尚未就绪
+                // 服务尚未就绪，继续等待
             }
-            Thread.sleep(400)
+            Thread.sleep(500)
         }
         return false
+    }
+
+    private fun tail(file: File, max: Int): String {
+        return try {
+            if (!file.exists()) "(无日志文件)" else {
+                val text = file.readText()
+                if (text.length <= max) text else text.substring(text.length - max)
+            }
+        } catch (e: Exception) {
+            "(读取日志失败: " + e.message + ")"
+        }
     }
 
     private fun showError(msg: String) {
