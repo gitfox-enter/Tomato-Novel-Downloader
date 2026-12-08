@@ -4,24 +4,35 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+
+env:
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  NDK_VERSION: 26.1.10909125
 
 jobs:
   build:
     runs-on: ubuntu-22.04
-    env:
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
+
+      # 关键修复：官方 Cargo.toml 里 tomato-novel-official-api 是 ../ 路径依赖，
+      # CI 拿不到该仓库会直接报 no matching package。Cargo_no_official.toml 去掉了它。
+      - name: Use no-official-api Cargo manifest
+        run: |
+          cp Cargo_no_official.toml Cargo.toml
+          grep -n "official" Cargo.toml || true
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
-          components: rustfmt, clippy
+          targets: aarch64-linux-android,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ runner.os }}-android
+          key: ${{ runner.os }}-android-v2
           shared-key: tomato-ndk
           cache-on-failure: true
 
@@ -37,42 +48,50 @@ jobs:
           cmdline-tools-version: latest
           accept-android-sdk-licenses: true
 
-      - name: Install NDK & platform
+      - name: Install NDK and platform
         run: |
           SDK=/usr/local/lib/android/sdk
           SM=$(ls -1 $SDK/cmdline-tools/*/bin/sdkmanager | head -1)
-          echo "sdkmanager: $SM"
-          yes | "$SM" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "ndk;26.1.10909125"
+          yes | "$SM" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;$NDK_VERSION"
 
-      - name: Configure NDK & SDK
+      - name: Configure NDK and SDK
         run: |
           SDK=/usr/local/lib/android/sdk
-          NDK_PATH=$SDK/ndk/26.1.10909125
-          CLANG=$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
-          ls -l "$CLANG"
+          NDK_PATH=$SDK/ndk/$NDK_VERSION
+          ls -1 $NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/ | grep -E "aarch64-linux-android24-clang$|x86_64-linux-android24-clang$"
           mkdir -p android
           echo "sdk.dir=$SDK" > android/local.properties
-          cat android/local.properties
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_NDK_HOME=$NDK_PATH"
+            echo "ANDROID_NDK_ROOT=$NDK_PATH"
+          } >> "$GITHUB_ENV"
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Cross-compile for Android arm64
+      - name: Cross-compile arm64-v8a
         run: |
-          cargo ndk -t arm64-v8a -o android/app/src/main/assets \
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs \
             build --release --target aarch64-linux-android \
             --no-default-features --features no-official-api,tts-native
 
-      - name: Verify binary
+      - name: Cross-compile x86_64
         run: |
-          ls -la android/app/src/main/assets/
-          file android/app/src/main/assets/tomato-novel-downloader*
+          cargo ndk -t x86_64 -o android/app/src/main/jniLibs \
+            build --release --target x86_64-linux-android \
+            --no-default-features --features no-official-api,tts-native
+
+      - name: Verify binaries
+        run: |
+          find android/app/src/main/jniLibs -type f -name "*.so" -exec ls -la {} \;
+          file android/app/src/main/jniLibs/*/*.so
+          for f in android/app/src/main/jniLibs/*/*.so; do
+            size=$(stat -c%s "$f")
+            echo "$f => $size bytes"
+            if [ "$size" -lt 1000000 ]; then echo "ERROR: binary too small"; exit 1; fi
+          done
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -85,9 +104,16 @@ jobs:
           cd android
           gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Show APK contents
+        run: |
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          echo "APK: $APK"
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E "lib/|assets/" || true
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tomanova-arm64
+          name: tomanova-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
