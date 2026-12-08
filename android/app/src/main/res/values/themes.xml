@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#E94B3C</color>
+    <!-- colorPrimary / colorAccent 已在 colors.xml 中定义，此处不可重复声明，否则 mergeResources 报 Duplicate resources -->
     <color name="colorPrimaryDark">#B93526</color>
-    <color name="colorAccent">#FFC107</color>
     <color name="colorBackground">#FFFFFF</color>
 
     <style name="Theme.Tomanova" parent="Theme.AppCompat.Light.NoActionBar">

@@ -38,10 +38,13 @@ android {
         jvmTarget = '17'
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             // 必须解压到 nativeLibraryDir，否则 Android 10+ 无法 execve 内嵌的 Rust 二进制
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += ['META-INF/*.kotlin_module', 'META-INF/*.version']
         }
     }
 }
